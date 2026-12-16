@@ -114,6 +114,13 @@ index e3b585b388f..016844f2622 100644
     CHIP_BONAIRE,
     CHIP_KAVERI,
     CHIP_KABINI,
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -92,2 +92,3 @@ radv_sparse_enabled(const struct radv_physical_device *pdev)
+    return pdev->info.has_sparse ||
++          pdev->info.family == CHIP_LIVERPOOL || pdev->info.family == CHIP_GLADIUS ||
+           (instance->perftest_flags & RADV_PERFTEST_SPARSE);
 diff --git a/src/gallium/winsys/radeon/drm/radeon_surface.c b/src/gallium/winsys/radeon/drm/radeon_surface.c
 index 50742f6f22a..cf2512510c9 100644
 --- a/src/gallium/winsys/radeon/drm/radeon_surface.c
