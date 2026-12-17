@@ -84,17 +84,20 @@ source=('mesa::git+https://gitlab.freedesktop.org/mesa/mesa.git'
         'LICENSE'
         'llvm32.native'
         'ps4-lib32-mesa.patch'
-        'ps4-vertex-fetch.patch')
+        'ps4-vertex-fetch.patch'
+        'ps4-vertex-fetch-draw-time.patch')
 sha256sums=('SKIP'
             '7fdc119cf53c8ca65396ea73f6d10af641ba41ea1dd2bd44a824726e01c8b3f2'
             '3ea259740141b862e152e07c58f05cad539680541dc181a7233be0c93414e6fb'
             'cf5bd2cc43bc60e47d3b9d802503fcdf592c530ef03505e2e3b0f90366894151'
-            '51ac92a0ddeef3e7e9f3497ec926496b45687983eba466a8b6a7b339e8b53af3')
+            '51ac92a0ddeef3e7e9f3497ec926496b45687983eba466a8b6a7b339e8b53af3'
+            '9a4fe9bdf4fe300eab5ed9f7c63ca2805984e692361dc1ba5199ebf0be6e969f')
 b2sums=('SKIP'
         'cc60238726b35133b5b729fb4ed1e76e04136588533615d84b4a54656d5b41727d5e7ff06ef4de3eb102eed6669d6c5c5cb8ac9fbdf6fc25aa477877c5c3ba87'
         'f84a2ec7aa5cd0e3efcfee69897e3da5c6c7031a07b7c93b43f1a709cc0ae0fd312c56c659e7cb7f2e276cbe49be6e586f117320404d2978b09ae0969d919eaf'
         'a2bb7fbc8ffdf38eac3c515592fa81a5a41665a28b1cb8b529cd14078ec233011d0980e4caaef8b409d675c025b20eb1ee51b7acb242cf7b2586b404aac59e27'
-        'b96c479411012e87b99237466c5f5820868eb0bc022d559bcd7da0eab3c85fdfcd3c990ec11ce0f25f7997743bebdbb5bc1395ba69462c48b0f1131b0f411c04')
+        'b96c479411012e87b99237466c5f5820868eb0bc022d559bcd7da0eab3c85fdfcd3c990ec11ce0f25f7997743bebdbb5bc1395ba69462c48b0f1131b0f411c04'
+        '3e019b24deb108b035f4af6d2e7353009df81d1ca2acc74cca7a09032397913f101bf3e324409e45d2933939e8c039b0b5df6d6126f216c2dbb997e9b4f6873f')
 
 options=(!lto !debug)
 # lto and debug are disabled manually through meson -D flags, but it feels cleaner to also list them here.
