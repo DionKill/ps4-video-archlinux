@@ -8,7 +8,7 @@
 pkgname=mesa-ps4
 pkgdesc="an open-source implementation of the OpenGL specification, git version"
 pkgver=26.0.8.218186.60e95b78785.66f9f06
-pkgrel=1
+pkgrel=2
 arch=('x86_64')
 
 _gallium_drivers="radeonsi,llvmpipe,softpipe,zink"   # radeonsi main + minimal software fallback
@@ -105,6 +105,7 @@ source=(
     'ps4-vgt-params.patch'
     'ps4-radv-depth.patch'
     'ps4-gladius-neo-fixes.patch'
+    'ps4-mesa-warnings.patch'
 )
 sha256sums=('SKIP'
             '7fdc119cf53c8ca65396ea73f6d10af641ba41ea1dd2bd44a824726e01c8b3f2'
@@ -119,7 +120,8 @@ sha256sums=('SKIP'
             'bc54230b27a691b9a74b402f75d543fa81a19ca938dd142b45addd1ba463c312'
             'bf6b321bdc91cc83d01091b5521d311ffe34f538a06217bdc42c7002b83bd0fd'
             'e994368986b2be3ebf6dad4ab2b625c12e11a1690d9f27687f2a6a115e7fae27'
-            '5dcc86b5f63a8cc57814475599fa9ecf10f4558aeab4c956b27de46b0d04ba1a')
+            '5dcc86b5f63a8cc57814475599fa9ecf10f4558aeab4c956b27de46b0d04ba1a'
+            '4f92b78574549b9bdbc9ec8af1d6a9ae119614b832fc4c2c69b1d05fea856a98')
 b2sums=('SKIP'
         'cc60238726b35133b5b729fb4ed1e76e04136588533615d84b4a54656d5b41727d5e7ff06ef4de3eb102eed6669d6c5c5cb8ac9fbdf6fc25aa477877c5c3ba87'
         'a2bb7fbc8ffdf38eac3c515592fa81a5a41665a28b1cb8b529cd14078ec233011d0980e4caaef8b409d675c025b20eb1ee51b7acb242cf7b2586b404aac59e27'
@@ -133,7 +135,8 @@ b2sums=('SKIP'
         'd802a840773c0132ec1a177c81212826d16befc0c9077499af9b66f1e3ce486d7378a1ea5d8d17e171f40a53b17dba8d3ade3fbb2bccd8064d990fb2e9ccd266'
         'f92d2262b05764730d92d419c145d0c04cfcdf254754c7ad718e27d4d872296c188fb66cc91938d75ac79252e766dacdf71390ed981931d3054962e98f3ab2c6'
         'c5d6a7675f74d85cba168c602beb4f3dfb54b2eb55a21a5aa302a243e08ecc305b5143fd4a0d46060dd7fcb9fd56e7ce5f308446e2bbe0c5bf827934fa2cc995'
-        'ebec5cfcb5d38d99c48f178ffe8dbc6c267d71746e2f33183407f3c42925f0e85d9a85bd5dc6f4084b393d1d61a0c0d2c76bcfd37ab546263ae66764a1cb9f0d')
+        'ebec5cfcb5d38d99c48f178ffe8dbc6c267d71746e2f33183407f3c42925f0e85d9a85bd5dc6f4084b393d1d61a0c0d2c76bcfd37ab546263ae66764a1cb9f0d'
+        '50bb5402814988defb65ae4291508ba3554c151d11882b56426a16d7a209a02932d7c9c4eaf4a9063926dbacc043bd0d4c99e3749328033f4bf3acfbfd80e6ba')
 
 
 options=(!lto !debug)
