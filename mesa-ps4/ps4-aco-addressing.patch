@@ -1,0 +1,79 @@
+diff --git a/src/amd/compiler/aco_ir.cpp b/src/amd/compiler/aco_ir.cpp
+index 2effa3d..8a0d65d 100644
+--- a/src/amd/compiler/aco_ir.cpp
++++ b/src/amd/compiler/aco_ir.cpp
+@@ -70,6 +70,8 @@ init_program(Program* program, Stage stage, const struct aco_shader_info* info,
+    program->config = config;
+    program->info = *info;
+    program->gfx_level = options->gfx_level;
++   program->dev.no_flat_global =
++      options->family == CHIP_LIVERPOOL || options->family == CHIP_GLADIUS;
+    program->wave_size = info->wave_size;
+    program->lane_mask = program->wave_size == 32 ? s1 : s2;
+ 
+diff --git a/src/amd/compiler/aco_ir.h b/src/amd/compiler/aco_ir.h
+index 236cf1b..d1008e2 100644
+--- a/src/amd/compiler/aco_ir.h
++++ b/src/amd/compiler/aco_ir.h
+@@ -2280,6 +2280,7 @@ struct DeviceInfo {
+    bool has_point_sample_accel = false;
+    bool unaligned_vtx_fetch_bug = false;
+    bool has_gfx6_mrt_export_bug = false;
++   bool no_flat_global = false;
+ 
+    int32_t scratch_global_offset_min;
+    int32_t scratch_global_offset_max;
+diff --git a/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp b/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+index 43b3b58..ce603f2 100644
+--- a/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
++++ b/src/amd/compiler/instruction_selection/aco_select_nir_intrinsics.cpp
+@@ -844,7 +844,8 @@ lower_global_address(isel_context* ctx, Builder& bld, uint32_t offset_in, Temp*
+    Format format = Format::MUBUF;
+    if (bld.program->gfx_level >= GFX9)
+       format = Format::GLOBAL;
+-   else if (bld.program->gfx_level >= GFX7 && address.type() == RegType::vgpr)
++   else if (bld.program->gfx_level >= GFX7 && address.type() == RegType::vgpr &&
++            !bld.program->dev.no_flat_global)
+       format = Format::FLAT;
+ 
+    uint64_t max_const_offset_plus_one =
+@@ -875,7 +876,8 @@ lower_global_address(isel_context* ctx, Builder& bld, uint32_t offset_in, Temp*
+       if (offset.id() &&
+           (address.type() == RegType::vgpr ? offset.type() != RegType::sgpr
+                                            : add_might_overflow(ctx, offset_src, const_offset))) {
+-         if (offset.type() == RegType::vgpr && bld.program->gfx_level > GFX6) {
++         if (offset.type() == RegType::vgpr && address.type() == RegType::sgpr &&
++             bld.program->gfx_level > GFX6) {
+             assert(address.type() == RegType::sgpr);
+             address = add64_const64(bld, address, const_offset);
+             const_offset = 0;
+@@ -962,7 +964,8 @@ global_load_callback(Builder& bld, const LoadEmitInfo& info, unsigned bytes_need
+    RegClass rc = RegClass::get(RegType::vgpr, bytes_size);
+    Temp val = rc == info.dst.regClass() ? info.dst : bld.tmp(rc);
+    if (use_mubuf) {
+-      assert(bld.program->gfx_level == GFX6 || addr.type() != RegType::vgpr);
++      assert(bld.program->gfx_level == GFX6 || bld.program->dev.no_flat_global ||
++             addr.type() != RegType::vgpr);
+ 
+       aco_ptr<Instruction> mubuf{
+          create_instruction(op, Format::MUBUF, 3 + 2 * info.disable_wqm, 1)};
+@@ -2512,7 +2515,8 @@ visit_store_global(isel_context* ctx, nir_intrinsic_instr* instr)
+          init_disable_wqm(bld, flat->flatlike(), true);
+          ctx->block->instructions.emplace_back(std::move(flat));
+       } else {
+-         assert(ctx->options->gfx_level == GFX6 || write_address.type() != RegType::vgpr);
++         assert(ctx->options->gfx_level == GFX6 || ctx->program->dev.no_flat_global ||
++                write_address.type() != RegType::vgpr);
+ 
+          aco_opcode op = get_buffer_store_op(write_datas[i].bytes());
+ 
+@@ -2655,7 +2659,8 @@ visit_global_atomic(isel_context* ctx, nir_intrinsic_instr* instr)
+       init_disable_wqm(bld, flat->flatlike(), true);
+       ctx->block->instructions.emplace_back(std::move(flat));
+    } else {
+-      assert(ctx->options->gfx_level == GFX6 || addr.type() != RegType::vgpr);
++      assert(ctx->options->gfx_level == GFX6 || ctx->program->dev.no_flat_global ||
++             addr.type() != RegType::vgpr);
+ 
+       UNUSED aco_opcode image_op;
+       translate_buffer_image_atomic_op(nir_op, &op32, &op64, &image_op);
