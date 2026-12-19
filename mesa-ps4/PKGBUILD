@@ -7,8 +7,8 @@
 
 pkgname=mesa-ps4
 pkgdesc="an open-source implementation of the OpenGL specification, git version"
-pkgver=26.0.8.218186.60e95b78785.66f9f06
-pkgrel=2
+pkgver=26.0.8.218186.60e95b78785.fd449c3
+pkgrel=1
 arch=('x86_64')
 
 _gallium_drivers="radeonsi,llvmpipe,softpipe,zink"   # radeonsi main + minimal software fallback
