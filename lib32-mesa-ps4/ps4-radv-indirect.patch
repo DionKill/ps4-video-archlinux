@@ -1,0 +1,55 @@
+--- a/src/amd/common/sid.h
++++ b/src/amd/common/sid.h
+@@ -116,6 +116,8 @@
+ #define   WRITE_DATA_WR_CONFIRM                       (1 << 20)
+ #define   WRITE_DATA_CACHE_POLICY(x)                  (x << 25)
+ #define PKT3_DRAW_INDEX_INDIRECT_MULTI             0x38
++#define PKT3_DRAW_INDIRECT_COUNT_MULTI             0x9C
++#define PKT3_DRAW_INDEX_INDIRECT_COUNT_MULTI       0x9D
+ #define PKT3_MEM_SEMAPHORE                         0x39
+ #define PKT3_MPEG_INDEX                            0x3A /* GFX6 only */
+ #define PKT3_WAIT_REG_MEM                          0x3C
+--- a/src/amd/common/ac_parse_ib.c
++++ b/src/amd/common/ac_parse_ib.c
+@@ -474,6 +474,8 @@
+       break;
+    case PKT3_DRAW_INDIRECT_MULTI:
+    case PKT3_DRAW_INDEX_INDIRECT_MULTI:
++   case PKT3_DRAW_INDIRECT_COUNT_MULTI:
++   case PKT3_DRAW_INDEX_INDIRECT_COUNT_MULTI:
+       print_named_value(f, "OFFSET", ac_ib_get(ib), 32);
+       print_named_value(f, "VERTEX_OFFSET_REG", ac_ib_get(ib), 32);
+       print_named_value(f, "START_INSTANCE_REG", ac_ib_get(ib), 32);
+--- a/src/amd/vulkan/radv_cmd_buffer.c
++++ b/src/amd/vulkan/radv_cmd_buffer.c
+@@ -10529,7 +10529,9 @@
+                                   uint64_t count_va, uint32_t stride)
+ {
+    const struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
++   const struct radv_physical_device *pdev = radv_device_physical(device);
+    struct radv_cmd_stream *cs = cmd_buffer->cs;
++   const bool is_ps4 = pdev->info.family == CHIP_LIVERPOOL || pdev->info.family == CHIP_GLADIUS;
+    const unsigned di_src_sel = indexed ? V_0287F0_DI_SRC_SEL_DMA : V_0287F0_DI_SRC_SEL_AUTO_INDEX;
+    bool draw_id_enable = cmd_buffer->state.uses_drawid;
+    uint32_t base_reg = cmd_buffer->state.vtx_base_sgpr;
+@@ -10557,8 +10559,19 @@
+       radeon_emit(vertex_offset_reg);
+       radeon_emit(start_instance_reg);
+       radeon_emit(di_src_sel);
++   } else if (is_ps4 && !count_va && !draw_id_enable) {
++      radeon_emit(PKT3(indexed ? PKT3_DRAW_INDEX_INDIRECT_MULTI : PKT3_DRAW_INDIRECT_MULTI, 5, predicating));
++      radeon_emit(0);
++      radeon_emit(vertex_offset_reg);
++      radeon_emit(start_instance_reg);
++      radeon_emit(draw_count);
++      radeon_emit(stride);
++      radeon_emit(di_src_sel);
+    } else {
+-      radeon_emit(PKT3(indexed ? PKT3_DRAW_INDEX_INDIRECT_MULTI : PKT3_DRAW_INDIRECT_MULTI, 8, predicating));
++      const unsigned op = indexed
++         ? (is_ps4 ? PKT3_DRAW_INDEX_INDIRECT_COUNT_MULTI : PKT3_DRAW_INDEX_INDIRECT_MULTI)
++         : (is_ps4 ? PKT3_DRAW_INDIRECT_COUNT_MULTI : PKT3_DRAW_INDIRECT_MULTI);
++      radeon_emit(PKT3(op, 8, predicating));
+       radeon_emit(0);
+       radeon_emit(vertex_offset_reg);
+       radeon_emit(start_instance_reg);
