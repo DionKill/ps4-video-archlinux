@@ -1,0 +1,14 @@
+diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
+index 0761be7..a4a02c0 100644
+--- a/src/amd/vulkan/radv_physical_device.c
++++ b/src/amd/vulkan/radv_physical_device.c
+@@ -2434,7 +2434,8 @@ radv_physical_device_try_create(struct radv_instance *instance, drmDevicePtr drm
+ 
+    pdev->force_64_byte_sampled_image = !pdev->use_fmask && instance->drirc.debug.force_64_byte_sampled_image;
+ 
+-   pdev->use_hiz = !(instance->debug_flags & RADV_DEBUG_NO_HIZ);
++   pdev->use_hiz = !(instance->debug_flags & RADV_DEBUG_NO_HIZ) &&
++                   pdev->info.family != CHIP_LIVERPOOL && pdev->info.family != CHIP_GLADIUS;
+ 
+    if (pdev->info.gfx_level == GFX12) {
+       const char *gfx12_hiz_wa_str = instance->drirc.performance.gfx12_hiz_wa;

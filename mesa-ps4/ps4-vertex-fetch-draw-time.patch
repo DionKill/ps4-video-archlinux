@@ -1,0 +1,334 @@
+diff --git a/src/amd/compiler/aco_shader_info.h b/src/amd/compiler/aco_shader_info.h
+index eedbfee..bb6e46a 100644
+--- a/src/amd/compiler/aco_shader_info.h
++++ b/src/amd/compiler/aco_shader_info.h
+@@ -43,6 +43,8 @@ struct aco_vs_prolog_info {
+    unsigned num_attributes;
+    uint32_t misaligned_mask;
+    uint32_t unaligned_mask;
++   uint32_t const_shift_mask;
++   uint64_t const_shift;
+    bool is_ngg;
+    mesa_shader_stage next_stage;
+ };
+diff --git a/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp b/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp
+index 24eaf1c..cc64de0 100644
+--- a/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp
++++ b/src/amd/compiler/instruction_selection/aco_select_vs_prolog.cpp
+@@ -150,6 +150,8 @@ struct UnalignedVsAttribLoad {
+    unsigned dst;
+    unsigned scratch;
+    bool d16;
++   bool whole;
++   int const_shift;
+    const struct ac_vtx_format_info* vtx_info;
+ };
+ 
+@@ -171,6 +173,42 @@ convert_unaligned_vs_attrib(Builder& bld, UnalignedVsAttribLoad load)
+    unsigned nfmt = vtx_info->hw_format[0] >> 4;
+ 
+    unsigned size = vtx_info->chan_byte_size ? vtx_info->chan_byte_size : vtx_info->element_size;
++   unsigned num_channels = vtx_info->chan_byte_size ? 1 : vtx_info->num_channels;
++   PhysReg chan[4] = {dst, dst.advance(4), dst.advance(8), dst.advance(12)};
++   bool converted = false;
++
++   if (load.whole) {
++      unsigned base_bit = 0;
++      if (load.const_shift >= 0) {
++         base_bit = load.const_shift * 8;
++      } else {
++         unsigned dwords = vtx_info->element_size == 8 ? 3 : 2;
++         PhysReg shift = scratch.advance(dwords * 4);
++         for (unsigned k = 0; k + 1 < dwords; k++)
++            bld.vop3(aco_opcode::v_alignbyte_b32, Definition(scratch.advance(k * 4), v1),
++                     Operand(scratch.advance(k * 4 + 4), v1), Operand(scratch.advance(k * 4), v1),
++                     Operand(shift, v1));
++      }
++      unsigned bits = vtx_info->chan_byte_size * 8;
++      bool sign = nfmt == V_008F0C_BUF_NUM_FORMAT_SNORM || nfmt == V_008F0C_BUF_NUM_FORMAT_SSCALED ||
++                  nfmt == V_008F0C_BUF_NUM_FORMAT_SINT;
++      num_channels = vtx_info->num_channels;
++      static const aco_opcode cvt_ubyte[] = {aco_opcode::v_cvt_f32_ubyte0, aco_opcode::v_cvt_f32_ubyte1,
++                                             aco_opcode::v_cvt_f32_ubyte2, aco_opcode::v_cvt_f32_ubyte3};
++      converted = bits == 8 && (nfmt == V_008F0C_BUF_NUM_FORMAT_UNORM ||
++                                nfmt == V_008F0C_BUF_NUM_FORMAT_USCALED);
++      for (unsigned i = 0; i < num_channels; i++) {
++         unsigned pos = base_bit + i * bits;
++         if (converted) {
++            bld.vop1(cvt_ubyte[(pos % 32) / 8], Definition(chan[i], v1),
++                     Operand(scratch.advance(pos / 32 * 4), v1));
++            continue;
++         }
++         bld.vop3(sign ? aco_opcode::v_bfe_i32 : aco_opcode::v_bfe_u32, Definition(chan[i], v1),
++                  Operand(scratch.advance(pos / 32 * 4), v1), Operand::c32(pos % 32),
++                  Operand::c32(bits));
++      }
++   } else {
+    if (load.d16) {
+       bld.vop3(aco_opcode::v_lshl_or_b32, Definition(dst, v1), Operand(scratch, v1),
+                Operand::c32(8), Operand(dst, v1));
+@@ -189,9 +227,6 @@ convert_unaligned_vs_attrib(Builder& bld, UnalignedVsAttribLoad load)
+       }
+    }
+ 
+-   unsigned num_channels = vtx_info->chan_byte_size ? 1 : vtx_info->num_channels;
+-   PhysReg chan[4] = {dst, dst.advance(4), dst.advance(8), dst.advance(12)};
+-
+    if (dfmt == V_008F0C_BUF_DATA_FORMAT_10_11_11) {
+       bld.vop3(aco_opcode::v_bfe_u32, Definition(chan[2], v1), Operand(dst, v1), Operand::c32(22),
+                Operand::c32(10));
+@@ -233,8 +268,10 @@ convert_unaligned_vs_attrib(Builder& bld, UnalignedVsAttribLoad load)
+       default: break;
+       }
+    }
++   }
+ 
+-   if (nfmt == V_008F0C_BUF_NUM_FORMAT_FLOAT &&
++   if (converted) {
++   } else if (nfmt == V_008F0C_BUF_NUM_FORMAT_FLOAT &&
+        (dfmt == V_008F0C_BUF_DATA_FORMAT_16 || dfmt == V_008F0C_BUF_DATA_FORMAT_10_11_11)) {
+       for (unsigned i = 0; i < num_channels; i++)
+          bld.vop1(aco_opcode::v_cvt_f32_f16, Definition(chan[i], v1), Operand(chan[i], v1));
+@@ -293,6 +330,8 @@ load_unaligned_vs_attrib(Builder& bld, PhysReg dst, Operand desc, Operand index,
+    UnalignedVsAttribLoad load;
+    load.dst = dst;
+    load.vtx_info = vtx_info;
++   load.whole = false;
++   load.const_shift = -1;
+    load.d16 = bld.program->gfx_level >= GFX9 && !bld.program->dev.sram_ecc_enabled && size == 4;
+ 
+    unsigned num_scratch_vgprs = load.d16 ? 1 : (size - 1);
+@@ -338,6 +377,51 @@ load_unaligned_vs_attrib(Builder& bld, PhysReg dst, Operand desc, Operand index,
+    state->current_loads.push_back(load);
+ }
+ 
++bool
++load_whole_misaligned_vs_attrib(Builder& bld, PhysReg dst, Operand desc, Operand index,
++                                const struct ac_vtx_format_info* vtx_info, bool post_shuffle,
++                                int const_shift, UnalignedVsAttribLoadState* state)
++{
++   unsigned dfmt = vtx_info->hw_format[0] & 0xf;
++   unsigned size = vtx_info->element_size;
++
++   if (!bld.program->dev.unaligned_vtx_fetch_bug || post_shuffle || !vtx_info->chan_byte_size ||
++       (dfmt != V_008F0C_BUF_DATA_FORMAT_8 && dfmt != V_008F0C_BUF_DATA_FORMAT_16) ||
++       (size != 2 && size != 4 && size != 8))
++      return false;
++
++   unsigned dwords = const_shift >= 0 ? DIV_ROUND_UP(const_shift + size, 4) : (size == 8 ? 3 : 2);
++   unsigned num_regs = dwords + (const_shift >= 0 ? 0 : 1);
++   if (*state->num_vgprs + num_regs > state->max_vgprs)
++      convert_current_unaligned_vs_attribs(bld, state);
++
++   UnalignedVsAttribLoad load;
++   load.dst = dst;
++   load.vtx_info = vtx_info;
++   load.d16 = false;
++   load.whole = true;
++   load.const_shift = const_shift;
++   load.scratch = get_next_vgpr(num_regs, state->num_vgprs, NULL);
++
++   PhysReg scratch(load.scratch);
++   if (const_shift < 0) {
++      PhysReg shift = scratch.advance(dwords * 4);
++      PhysReg desc_reg = desc.physReg();
++      bld.vop3(aco_opcode::v_bfe_u32, Definition(shift, v1), Operand(desc_reg.advance(4), s1),
++               Operand::c32(16u), Operand::c32(2u));
++      bld.vop3(aco_opcode::v_mad_u32_u24, Definition(shift, v1), Operand(shift, v1), index,
++               Operand(desc_reg, s1));
++   }
++   static const aco_opcode ops[] = {aco_opcode::buffer_load_dword, aco_opcode::buffer_load_dwordx2,
++                                    aco_opcode::buffer_load_dwordx3};
++   static const RegClass rcs[] = {v1, v2, v3};
++   bld.mubuf(ops[dwords - 1], Definition(scratch, rcs[dwords - 1]), desc, index, Operand::c32(0u),
++             0u, false, true);
++
++   state->current_loads.push_back(load);
++   return true;
++}
++
+ bool
+ is_last_attribute_large(const struct aco_vs_prolog_info* pinfo, unsigned slots = 2)
+ {
+@@ -533,8 +617,16 @@ select_vs_prolog(Program* program, const struct aco_vs_prolog_info* pinfo, ac_sh
+             assert(vtx_info->has_hw_format & 0x1);
+             unsigned dfmt = vtx_info->hw_format[0] & 0xf;
+             unsigned nfmt = vtx_info->hw_format[0] >> 4;
+-
+-            for (unsigned j = 0; j < (vtx_info->chan_byte_size ? vtx_info->num_channels : 1); j++) {
++            bool whole = !(pinfo->unaligned_mask & (1u << loc)) &&
++                         load_whole_misaligned_vs_attrib(
++                            bld, dest, Operand(cur_desc, s4), fetch_index, vtx_info,
++                            pinfo->post_shuffle & (1u << loc),
++                            (pinfo->const_shift_mask & (1u << loc))
++                               ? (int)((pinfo->const_shift >> (loc * 2)) & 3)
++                               : -1,
++                            &unaligned_state);
++
++            for (unsigned j = 0; !whole && j < (vtx_info->chan_byte_size ? vtx_info->num_channels : 1); j++) {
+                bool post_shuffle = pinfo->post_shuffle & (1u << loc);
+                unsigned offset = vtx_info->chan_byte_size * (post_shuffle && j < 3 ? 2 - j : j);
+                unsigned soffset = 0, const_offset = 0;
+diff --git a/src/amd/vulkan/radv_aco_shader_info.h b/src/amd/vulkan/radv_aco_shader_info.h
+index a048979..e37984c 100644
+--- a/src/amd/vulkan/radv_aco_shader_info.h
++++ b/src/amd/vulkan/radv_aco_shader_info.h
+@@ -78,6 +78,8 @@ radv_aco_convert_vs_prolog_key(struct aco_vs_prolog_info *aco_info, const struct
+    ASSIGN_FIELD(num_attributes);
+    ASSIGN_FIELD(misaligned_mask);
+    ASSIGN_FIELD(unaligned_mask);
++   ASSIGN_FIELD(const_shift_mask);
++   ASSIGN_FIELD(const_shift);
+    ASSIGN_FIELD(is_ngg);
+    ASSIGN_FIELD(next_stage);
+ 
+diff --git a/src/amd/vulkan/radv_cmd_buffer.c b/src/amd/vulkan/radv_cmd_buffer.c
+index 405023b..11f1f16 100644
+--- a/src/amd/vulkan/radv_cmd_buffer.c
++++ b/src/amd/vulkan/radv_cmd_buffer.c
+@@ -5913,8 +5913,11 @@ lookup_vs_prolog(struct radv_cmd_buffer *cmd_buffer, const struct radv_shader *v
+    *nontrivial_divisors = d->vertex_input.nontrivial_divisors & attribute_mask;
+    uint32_t misaligned_mask = d->vertex_input.vbo_misaligned_mask;
+    uint32_t unaligned_mask = d->vertex_input.vbo_unaligned_mask;
++   uint32_t const_shift_mask = d->vertex_input.vbo_const_shift_mask;
++   uint64_t const_shift = d->vertex_input.vbo_const_shift;
+    if (d->vertex_input.vbo_misaligned_mask_invalid) {
+-      bool misalignment_possible = pdev->info.gfx_level == GFX6 || pdev->info.gfx_level >= GFX10;
++      bool misalignment_possible = pdev->info.gfx_level == GFX6 || pdev->info.gfx_level >= GFX10 ||
++                                    pdev->info.cu_info.has_unaligned_vtx_fetch_bug;
+       u_foreach_bit (index, d->vertex_input.vbo_misaligned_mask_invalid & attribute_mask) {
+          uint8_t binding = d->vertex_input.bindings[index];
+          if (!(cmd_buffer->state.vbo_bound_mask & BITFIELD_BIT(binding)))
+@@ -5931,9 +5934,17 @@ lookup_vs_prolog(struct radv_cmd_buffer *cmd_buffer, const struct radv_shader *v
+             misaligned_mask |= BITFIELD_BIT(index);
+          if ((addr | vb_stride) & component_req)
+             unaligned_mask |= BITFIELD_BIT(index);
++         const_shift_mask &= ~BITFIELD_BIT(index);
++         const_shift &= ~(3ull << (index * 2));
++         if (pdev->info.cu_info.has_unaligned_vtx_fetch_bug && !(vb_stride & 3)) {
++            const_shift_mask |= BITFIELD_BIT(index);
++            const_shift |= (uint64_t)(addr & 3) << (index * 2);
++         }
+       }
+       d->vertex_input.vbo_misaligned_mask = misaligned_mask;
+       d->vertex_input.vbo_unaligned_mask = unaligned_mask;
++      d->vertex_input.vbo_const_shift_mask = const_shift_mask;
++      d->vertex_input.vbo_const_shift = const_shift;
+       d->vertex_input.vbo_misaligned_mask_invalid &= ~attribute_mask;
+    }
+    misaligned_mask |= d->vertex_input.nontrivial_formats | unaligned_mask;
+@@ -5975,6 +5986,9 @@ lookup_vs_prolog(struct radv_cmd_buffer *cmd_buffer, const struct radv_shader *v
+    key.num_attributes = num_attributes;
+    key.misaligned_mask = misaligned_mask;
+    key.unaligned_mask = unaligned_mask;
++   key.const_shift_mask = const_shift_mask & misaligned_mask & ~unaligned_mask;
++   u_foreach_bit (index, key.const_shift_mask)
++      key.const_shift |= const_shift & (3ull << (index * 2));
+    key.as_ls = as_ls;
+    key.is_ngg = vs_shader->info.is_ngg;
+    key.wave32 = vs_shader->info.wave_size == 32;
+@@ -7804,6 +7818,7 @@ radv_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer, uint32_t firstBinding,
+ {
+    VK_FROM_HANDLE(radv_cmd_buffer, cmd_buffer, commandBuffer);
+    struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
++   const struct radv_physical_device *pdev = radv_device_physical(device);
+    struct radv_vertex_binding *vb = cmd_buffer->vertex_bindings;
+    struct radv_dynamic_state *d = &cmd_buffer->state.dynamic;
+    struct radv_cmd_stream *cs = cmd_buffer->cs;
+@@ -7842,7 +7857,14 @@ radv_CmdBindVertexBuffers2(VkCommandBuffer commandBuffer, uint32_t firstBinding,
+       }
+    }
+ 
+-   if (misaligned_mask_invalid != d->vertex_input.vbo_misaligned_mask_invalid) {
++   if (pdev->info.cu_info.has_unaligned_vtx_fetch_bug) {
++      if (misaligned_mask_invalid & ~d->vertex_input.vbo_misaligned_mask_invalid) {
++         d->vertex_input.vbo_misaligned_mask_invalid |= misaligned_mask_invalid;
++         d->vertex_input.vbo_misaligned_mask &= ~misaligned_mask_invalid;
++         d->vertex_input.vbo_unaligned_mask &= ~misaligned_mask_invalid;
++         cmd_buffer->state.dirty |= RADV_CMD_DIRTY_VS_PROLOG_STATE;
++      }
++   } else if (misaligned_mask_invalid != d->vertex_input.vbo_misaligned_mask_invalid) {
+       d->vertex_input.vbo_misaligned_mask_invalid = misaligned_mask_invalid;
+       d->vertex_input.vbo_misaligned_mask &= ~misaligned_mask_invalid;
+       d->vertex_input.vbo_unaligned_mask &= ~misaligned_mask_invalid;
+@@ -9166,7 +9188,9 @@ radv_CmdSetVertexInputEXT(VkCommandBuffer commandBuffer, uint32_t vertexBindingD
+ 
+    vertex_input.vbo_misaligned_mask = 0;
+    vertex_input.vbo_unaligned_mask = 0;
+-   vertex_input.vbo_misaligned_mask_invalid = 0;
++   vertex_input.vbo_misaligned_mask_invalid = pdev->info.cu_info.has_unaligned_vtx_fetch_bug ? 0xffffffff : 0;
++   vertex_input.vbo_const_shift_mask = 0;
++   vertex_input.vbo_const_shift = 0;
+    vertex_input.attribute_mask = 0;
+    vertex_input.instance_rate_inputs = 0;
+    vertex_input.nontrivial_divisors = 0;
+@@ -9208,6 +9232,8 @@ radv_CmdSetVertexInputEXT(VkCommandBuffer commandBuffer, uint32_t vertexBindingD
+ 
+       vertex_input.formats[loc] = format;
+       uint8_t format_align_req_minus_1 = vtx_info->chan_byte_size >= 4 ? 3 : (vtx_info->element_size - 1);
++      if (pdev->info.cu_info.has_unaligned_vtx_fetch_bug)
++         format_align_req_minus_1 = MIN2(vtx_info->element_size, 4) - 1;
+       vertex_input.format_align_req_minus_1[loc] = format_align_req_minus_1;
+       uint8_t component_align_req_minus_1 =
+          MIN2(vtx_info->chan_byte_size ? vtx_info->chan_byte_size : vtx_info->element_size, 4) - 1;
+diff --git a/src/amd/vulkan/radv_device.c b/src/amd/vulkan/radv_device.c
+index 2323aba..220370d 100644
+--- a/src/amd/vulkan/radv_device.c
++++ b/src/amd/vulkan/radv_device.c
+@@ -1397,7 +1397,7 @@ radv_CreateDevice(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo *pCr
+    }
+ 
+    if (device->vk.enabled_features.vertexInputDynamicState || device->vk.enabled_features.graphicsPipelineLibrary ||
+-       device->vk.enabled_features.shaderObject) {
++       device->vk.enabled_features.shaderObject || pdev->info.cu_info.has_unaligned_vtx_fetch_bug) {
+       result = radv_device_init_vs_prologs(device);
+       if (result != VK_SUCCESS)
+          goto fail;
+diff --git a/src/amd/vulkan/radv_pipeline_graphics.c b/src/amd/vulkan/radv_pipeline_graphics.c
+index b3ff874..7baeea4 100644
+--- a/src/amd/vulkan/radv_pipeline_graphics.c
++++ b/src/amd/vulkan/radv_pipeline_graphics.c
+@@ -788,6 +788,8 @@ radv_pipeline_init_vertex_input_state(const struct radv_device *device, struct r
+ 
+          dynamic->vertex_input.formats[i] = format;
+          uint8_t format_align_req_minus_1 = vtx_info->chan_byte_size >= 4 ? 3 : (vtx_info->element_size - 1);
++         if (pdev->info.cu_info.has_unaligned_vtx_fetch_bug)
++            format_align_req_minus_1 = MIN2(vtx_info->element_size, 4) - 1;
+          dynamic->vertex_input.format_align_req_minus_1[i] = format_align_req_minus_1;
+          uint8_t component_align_req_minus_1 =
+             MIN2(vtx_info->chan_byte_size ? vtx_info->chan_byte_size : vtx_info->element_size, 4) - 1;
+@@ -1958,7 +1960,7 @@ radv_generate_graphics_state_key(const struct radv_device *device, const struct
+    key.lib_flags = lib_flags;
+    key.has_multiview_view_index = state->rp ? !!state->rp->view_mask : 0;
+ 
+-   if (BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_VI)) {
++   if (BITSET_TEST(state->dynamic, MESA_VK_DYNAMIC_VI) || pdev->info.cu_info.has_unaligned_vtx_fetch_bug) {
+       key.vs.has_prolog = true;
+    }
+ 
+diff --git a/src/amd/vulkan/radv_pipeline_graphics.h b/src/amd/vulkan/radv_pipeline_graphics.h
+index c4dfd25..bb2aba1 100644
+--- a/src/amd/vulkan/radv_pipeline_graphics.h
++++ b/src/amd/vulkan/radv_pipeline_graphics.h
+@@ -83,6 +83,8 @@ struct radv_vertex_input_state {
+    uint32_t vbo_misaligned_mask;
+    uint32_t vbo_unaligned_mask;
+    uint32_t vbo_misaligned_mask_invalid;
++   uint32_t vbo_const_shift_mask;
++   uint64_t vbo_const_shift;
+ 
+    bool bindings_match_attrib;
+ };
+diff --git a/src/amd/vulkan/radv_shader.h b/src/amd/vulkan/radv_shader.h
+index 11fb605..c96d769 100644
+--- a/src/amd/vulkan/radv_shader.h
++++ b/src/amd/vulkan/radv_shader.h
+@@ -312,6 +312,8 @@ struct radv_vs_prolog_key {
+    unsigned num_attributes;
+    uint32_t misaligned_mask;
+    uint32_t unaligned_mask;
++   uint32_t const_shift_mask;
++   uint64_t const_shift;
+    bool as_ls;
+    bool is_ngg;
+    bool wave32;

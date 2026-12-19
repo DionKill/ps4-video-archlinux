@@ -1,0 +1,109 @@
+--- a/src/amd/vulkan/radv_image.c
++++ b/src/amd/vulkan/radv_image.c
+@@ -142,6 +142,9 @@
+    const struct radv_physical_device *pdev = radv_device_physical(device);
+    const struct radv_instance *instance = radv_physical_device_instance(pdev);
+ 
++   if (pdev->info.family == CHIP_GLADIUS)
++      return false;
++
+    if (instance->debug_flags & RADV_DEBUG_FORCE_COMPRESS)
+       return true;
+ 
+--- a/src/amd/vulkan/radv_pipeline_graphics.c
++++ b/src/amd/vulkan/radv_pipeline_graphics.c
+@@ -519,7 +519,8 @@
+    ia_multi_vgt_param.base =
+       /* The following field was moved to VGT_SHADER_STAGES_EN in GFX9. */
+       S_028AA8_MAX_PRIMGRP_IN_WAVE(pdev->info.gfx_level == GFX8 ? 2 : 0) |
+-      S_030960_EN_INST_OPT_BASIC(pdev->info.gfx_level >= GFX9) | S_030960_EN_INST_OPT_ADV(pdev->info.gfx_level >= GFX9);
++      S_030960_EN_INST_OPT_BASIC(pdev->info.gfx_level >= GFX9 || pdev->info.family == CHIP_GLADIUS) |
++      S_030960_EN_INST_OPT_ADV(pdev->info.gfx_level >= GFX9 || pdev->info.family == CHIP_GLADIUS);
+ 
+    return ia_multi_vgt_param;
+ }
+--- a/src/amd/vulkan/radv_cmd_buffer.c
++++ b/src/amd/vulkan/radv_cmd_buffer.c
+@@ -7070,6 +7070,22 @@
+       partial_vs_wave = true;
+    }
+ 
++   if (gpu_info->family == CHIP_GLADIUS) {
++      partial_es_wave = true;
++      if ((radv_cmdbuf_has_stage(cmd_buffer, MESA_SHADER_TESS_CTRL) &&
++           radv_cmdbuf_has_stage(cmd_buffer, MESA_SHADER_GEOMETRY)) ||
++          radv_is_streamout_enabled(cmd_buffer))
++         partial_vs_wave = true;
++      if (topology == V_008958_DI_PT_POLYGON || topology == V_008958_DI_PT_LINELOOP ||
++          topology == V_008958_DI_PT_TRIFAN || topology == V_008958_DI_PT_TRISTRIP_ADJ ||
++          prim_restart_enable) {
++         primgroup_size = 256;
++         wd_switch_on_eop = true;
++         ia_switch_on_eoi = false;
++         partial_vs_wave = false;
++      }
++   }
++
+    return cmd_buffer->state.ia_multi_vgt_param.base | S_028AA8_PRIMGROUP_SIZE(primgroup_size - 1) |
+           S_028AA8_SWITCH_ON_EOP(ia_switch_on_eop) | S_028AA8_SWITCH_ON_EOI(ia_switch_on_eoi) |
+           S_028AA8_PARTIAL_VS_WAVE_ON(partial_vs_wave) | S_028AA8_PARTIAL_ES_WAVE_ON(partial_es_wave) |
+--- a/src/gallium/drivers/radeonsi/si_clear.c
++++ b/src/gallium/drivers/radeonsi/si_clear.c
+@@ -802,6 +802,9 @@
+          if (sctx->family == CHIP_STONEY)
+             continue;
+ 
++         if (sctx->family == CHIP_GLADIUS)
++            continue;
++
+          /* Disable fast clear if tex is encrypted */
+          if (tex->buffer.flags & RADEON_FLAG_ENCRYPTED)
+             continue;
+--- a/src/gallium/drivers/radeonsi/si_state_draw.cpp
++++ b/src/gallium/drivers/radeonsi/si_state_draw.cpp
+@@ -768,6 +768,9 @@
+           key->u.uses_gs)
+          partial_vs_wave = true;
+ 
++      if (sscreen->info.family == CHIP_GLADIUS && key->u.uses_gs)
++         partial_vs_wave = true;
++
+       /* Needed for 028B6C_DISTRIBUTION_MODE != 0. (implies >= GFX8) */
+       if (sscreen->info.has_distributed_tess) {
+          if (key->u.uses_gs) {
+@@ -851,13 +854,13 @@
+ 
+    return S_028AA8_SWITCH_ON_EOP(ia_switch_on_eop) | S_028AA8_SWITCH_ON_EOI(ia_switch_on_eoi) |
+           S_028AA8_PARTIAL_VS_WAVE_ON(partial_vs_wave) |
+-          S_028AA8_PARTIAL_ES_WAVE_ON(partial_es_wave) |
++          S_028AA8_PARTIAL_ES_WAVE_ON(partial_es_wave || sscreen->info.family == CHIP_GLADIUS) |
+           S_028AA8_WD_SWITCH_ON_EOP(sscreen->info.gfx_level >= GFX7 ? wd_switch_on_eop : 0) |
+           /* The following field was moved to VGT_SHADER_STAGES_EN in GFX9. */
+           S_028AA8_MAX_PRIMGRP_IN_WAVE(sscreen->info.gfx_level == GFX8 ? max_primgroup_in_wave
+                                                                         : 0) |
+-          S_030960_EN_INST_OPT_BASIC(sscreen->info.gfx_level >= GFX9) |
+-          S_030960_EN_INST_OPT_ADV(sscreen->info.gfx_level >= GFX9);
++          S_030960_EN_INST_OPT_BASIC(sscreen->info.gfx_level >= GFX9 || sscreen->info.family == CHIP_GLADIUS) |
++          S_030960_EN_INST_OPT_ADV(sscreen->info.gfx_level >= GFX9 || sscreen->info.family == CHIP_GLADIUS);
+ }
+ 
+ static void si_init_ia_multi_vgt_param_table(struct si_context *sctx)
+@@ -970,6 +973,18 @@
+    ia_multi_vgt_param =
+       sctx->ia_multi_vgt_param[key.index] | S_028AA8_PRIMGROUP_SIZE(primgroup_size - 1);
+ 
++   if (sctx->family == CHIP_GLADIUS) {
++      if ((HAS_TESS && HAS_GS) || si_get_streamout_enable_state(sctx))
++         ia_multi_vgt_param |= S_028AA8_PARTIAL_VS_WAVE_ON(1);
++      if (prim == MESA_PRIM_POLYGON || prim == MESA_PRIM_LINE_LOOP ||
++          prim == MESA_PRIM_TRIANGLE_FAN || prim == MESA_PRIM_TRIANGLE_STRIP_ADJACENCY ||
++          primitive_restart) {
++         ia_multi_vgt_param &= ~(S_028AA8_PRIMGROUP_SIZE(0xffff) | S_028AA8_SWITCH_ON_EOI(1) |
++                                 S_028AA8_PARTIAL_VS_WAVE_ON(1));
++         ia_multi_vgt_param |= S_028AA8_PRIMGROUP_SIZE(255) | S_028AA8_WD_SWITCH_ON_EOP(1);
++      }
++   }
++
+    if (HAS_GS) {
+       /* GS requirement. */
+       if (GFX_VERSION <= GFX8 &&

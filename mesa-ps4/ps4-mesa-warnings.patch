@@ -1,0 +1,138 @@
+--- a/src/amd/common/nir/ac_nir_meta_cs_clear_copy_buffer.c
++++ b/src/amd/common/nir/ac_nir_meta_cs_clear_copy_buffer.c
+@@ -261,7 +261,7 @@
+             nir_def *last_dword = nir_channel(&b, value, num_dwords);
+ 
+             if (num_dwords) {
+-               nir_def *dwords = nir_channels(&b, value, BITFIELD_MASK(num_dwords));
++               nir_def *dwords = nir_channels(&b, value, (nir_component_mask_t)BITFIELD_MASK(num_dwords));
+                nir_store_ssbo(&b, dwords, dst_buf, offset, .access = ACCESS_RESTRICT);
+             }
+ 
+--- a/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
++++ b/src/gallium/winsys/radeon/drm/radeon_drm_winsys.c
+@@ -655,7 +655,7 @@
+ 
+    for (unsigned se = 0; se < ws->info.max_se; se++) {
+       for (unsigned sa = 0; sa < ws->info.max_sa_per_se; sa++)
+-         ws->info.cu_mask[se][sa] = BITFIELD_MASK(ws->info.max_good_cu_per_sa);
++         ws->info.cu_mask[se][sa] = (uint16_t)BITFIELD_MASK(ws->info.max_good_cu_per_sa);
+    }
+ 
+    /* The maximum number of scratch waves. The number is only a function of the number of CUs.
+--- a/src/gallium/drivers/radeonsi/si_gfx_cs.c
++++ b/src/gallium/drivers/radeonsi/si_gfx_cs.c
+@@ -463,7 +463,7 @@
+    bool has_clear_state = ctx->screen->info.has_clear_state;
+    if (has_clear_state) {
+       ctx->framebuffer.dirty_cbufs =
+-            BITFIELD_MASK(ctx->framebuffer.state.nr_cbufs);
++            (uint8_t)BITFIELD_MASK(ctx->framebuffer.state.nr_cbufs);
+       /* CLEAR_STATE disables the zbuffer, so only enable it if it's bound. */
+       ctx->framebuffer.dirty_zsbuf = ctx->framebuffer.state.zsbuf.texture != NULL;
+    } else {
+--- a/src/gallium/drivers/radeonsi/si_state_draw.cpp
++++ b/src/gallium/drivers/radeonsi/si_state_draw.cpp
+@@ -563,22 +563,22 @@
+ static unsigned si_conv_pipe_prim(unsigned mode)
+ {
+    static const unsigned prim_conv[] = {
+-      [MESA_PRIM_POINTS] = V_008958_DI_PT_POINTLIST,
+-      [MESA_PRIM_LINES] = V_008958_DI_PT_LINELIST,
+-      [MESA_PRIM_LINE_LOOP] = V_008958_DI_PT_LINELOOP,
+-      [MESA_PRIM_LINE_STRIP] = V_008958_DI_PT_LINESTRIP,
+-      [MESA_PRIM_TRIANGLES] = V_008958_DI_PT_TRILIST,
+-      [MESA_PRIM_TRIANGLE_STRIP] = V_008958_DI_PT_TRISTRIP,
+-      [MESA_PRIM_TRIANGLE_FAN] = V_008958_DI_PT_TRIFAN,
+-      [MESA_PRIM_QUADS] = V_008958_DI_PT_QUADLIST,
+-      [MESA_PRIM_QUAD_STRIP] = V_008958_DI_PT_QUADSTRIP,
+-      [MESA_PRIM_POLYGON] = V_008958_DI_PT_POLYGON,
+-      [MESA_PRIM_LINES_ADJACENCY] = V_008958_DI_PT_LINELIST_ADJ,
+-      [MESA_PRIM_LINE_STRIP_ADJACENCY] = V_008958_DI_PT_LINESTRIP_ADJ,
+-      [MESA_PRIM_TRIANGLES_ADJACENCY] = V_008958_DI_PT_TRILIST_ADJ,
+-      [MESA_PRIM_TRIANGLE_STRIP_ADJACENCY] = V_008958_DI_PT_TRISTRIP_ADJ,
+-      [MESA_PRIM_PATCHES] = V_008958_DI_PT_PATCH,
+-      [SI_PRIM_RECTANGLE_LIST] = V_008958_DI_PT_RECTLIST};
++      V_008958_DI_PT_POINTLIST,
++      V_008958_DI_PT_LINELIST,
++      V_008958_DI_PT_LINELOOP,
++      V_008958_DI_PT_LINESTRIP,
++      V_008958_DI_PT_TRILIST,
++      V_008958_DI_PT_TRISTRIP,
++      V_008958_DI_PT_TRIFAN,
++      V_008958_DI_PT_QUADLIST,
++      V_008958_DI_PT_QUADSTRIP,
++      V_008958_DI_PT_POLYGON,
++      V_008958_DI_PT_LINELIST_ADJ,
++      V_008958_DI_PT_LINESTRIP_ADJ,
++      V_008958_DI_PT_TRILIST_ADJ,
++      V_008958_DI_PT_TRISTRIP_ADJ,
++      V_008958_DI_PT_PATCH,
++      V_008958_DI_PT_RECTLIST};
+    assert(mode < ARRAY_SIZE(prim_conv));
+    return prim_conv[mode];
+ }
+--- a/src/gallium/drivers/radeonsi/si_shader.c
++++ b/src/gallium/drivers/radeonsi/si_shader.c
+@@ -406,7 +406,7 @@
+    unsigned max_workgroup_size = si_get_max_workgroup_size(shader);
+ 
+    if (nir->info.stage == MESA_SHADER_MESH) {
+-      bool out_needs_scratch_ring;
++      bool out_needs_scratch_ring = false;
+       NIR_PASS(_, nir, ac_nir_lower_ngg_mesh,
+                &sel->screen->info,
+                shader->info.clipdist_mask | shader->info.culldist_mask,
+--- a/src/gallium/frontends/rusticl/meson.build
++++ b/src/gallium/frontends/rusticl/meson.build
+@@ -353,7 +353,6 @@
+   ],
+   gnu_symbol_visibility : 'hidden',
+   include_directories : [
+-    fs.relative_to(meson.project_build_root(), meson.current_source_dir()),
+     inc_gallium,
+     inc_gallium_aux,
+     inc_include,
+@@ -363,7 +362,8 @@
+   c_args : [
+     pre_args,
+     cl_c_args,
+-    cc.get_supported_arguments('-Wno-missing-prototypes'),
++    '-I' + meson.project_build_root(),
++    cc.get_supported_arguments('-Wno-missing-prototypes', '-Wno-duplicate-decl-specifier'),
+   ],
+   dependencies: [
+     idep_nir_headers,
+--- a/src/glx/glxcmds.c
++++ b/src/glx/glxcmds.c
+@@ -1770,7 +1770,7 @@
+           (dpy, config, attribute, value), glXGetFBConfigAttrib)
+ 
+ _GLX_PUBLIC GLX_ALIAS(GLXFBConfigSGIX *, glXChooseFBConfigSGIX,
+-                 (Display * dpy, int screen, int *attrib_list,
++                 (Display * dpy, int screen, const int *attrib_list,
+                   int *nelements), (dpy, screen, attrib_list, nelements),
+                  glXChooseFBConfig)
+ 
+--- a/include/GL/glxext.h
++++ b/include/GL/glxext.h
+@@ -749,7 +749,7 @@
+ typedef GLXFBConfigSGIX ( *PFNGLXGETFBCONFIGFROMVISUALSGIXPROC) (Display *dpy, XVisualInfo *vis);
+ #ifdef GLX_GLXEXT_PROTOTYPES
+ int glXGetFBConfigAttribSGIX (Display *dpy, GLXFBConfigSGIX config, int attribute, int *value);
+-GLXFBConfigSGIX *glXChooseFBConfigSGIX (Display *dpy, int screen, int *attrib_list, int *nelements);
++GLXFBConfigSGIX *glXChooseFBConfigSGIX (Display *dpy, int screen, const int *attrib_list, int *nelements);
+ GLXPixmap glXCreateGLXPixmapWithConfigSGIX (Display *dpy, GLXFBConfigSGIX config, Pixmap pixmap);
+ GLXContext glXCreateContextWithConfigSGIX (Display *dpy, GLXFBConfigSGIX config, int render_type, GLXContext share_list, Bool direct);
+ XVisualInfo *glXGetVisualFromFBConfigSGIX (Display *dpy, GLXFBConfigSGIX config);
+--- a/meson.build
++++ b/meson.build
+@@ -804,7 +804,7 @@
+     error('Mesa Rust support requires Meson 1.7.0 or newer')
+   endif
+ 
+-  add_languages('rust', required: true)
++  add_languages('rust', required: true, native: false)
+   rustc = meson.get_compiler('rust')
+   rust = import('rust')
+ 
