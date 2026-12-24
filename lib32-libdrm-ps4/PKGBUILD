@@ -23,7 +23,7 @@ source=('libdrm::git+https://gitlab.freedesktop.org/mesa/drm.git'
         'ps4-lib32-libdrm.patch')
 sha256sums=('SKIP'
             '9631d4f694952e3e6ae5a05534c2e93e994e47d3413677a3a00e45c8cef6db93'
-            '1d1a04f7b5fd7fd5f31f7fdf70f2a4559dae7676cfbc1cde986bb8d49622e92d')
+            'c1d4f5b06c3d198e3c07bfb288cf4cb35a8dcbde6fc0ef4df60d72c61110c3a2')
 
           
 pkgver() {
